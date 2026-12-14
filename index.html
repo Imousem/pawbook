@@ -161,6 +161,25 @@ canvas{width:100%;height:110px;display:block}
     <div id="gearList"></div>
     <button class="btn ghost small wide" style="margin-top:12px" onclick="openGearEditor()">＋ 加一件自己的</button>
   </section>
+
+  <!-- 待办 -->
+  <section id="view-todos" class="hidden">
+    <div class="chips" id="todoFilters">
+      <button class="chip on" data-f="open" onclick="setTodoFilter('open')">待办</button>
+      <button class="chip" data-f="done" onclick="setTodoFilter('done')">已完成</button>
+      <button class="chip" data-f="all" onclick="setTodoFilter('all')">全部</button>
+    </div>
+    <div id="todosList"></div>
+    <div class="card">
+      <div class="name" style="font-size:14px">加一条</div>
+      <input id="todoText" placeholder="要做什么，比如：第二轮补漏消毒" style="margin-top:8px">
+      <div class="grid2" style="margin-top:8px">
+        <input id="todoDue" type="date">
+        <select id="todoGroup"><option>今天</option><option>本周</option><option>两周后</option><option>一个月后</option><option>以后</option></select>
+      </div>
+      <button class="btn wide" style="margin-top:10px" onclick="addTodo()">＋ 加入待办</button>
+    </div>
+  </section>
 </main>
 
 <nav>
@@ -169,6 +188,7 @@ canvas{width:100%;height:110px;display:block}
     <button id="tab-tasks" onclick="switchTab('tasks')"><span class="ico">📅</span>日程</button>
     <button id="tab-wiki" onclick="switchTab('wiki')"><span class="ico">⚠️</span>忌讳</button>
     <button id="tab-gear" onclick="switchTab('gear')"><span class="ico">🧰</span>装备</button>
+    <button id="tab-todos" onclick="switchTab('todos')"><span class="ico">✅</span>待办</button>
   </div>
 </nav>
 
@@ -194,7 +214,7 @@ const PRESETS = [
   { key:'checkup',    name:'体检',     cycle:365, icon:'🏥' },
 ];
 
-const DEFAULT = { version:2, cats:[], tasks:[], camera:{name:'',url:''}, settings:{remindDays:3} };
+const DEFAULT = { version:2, cats:[], tasks:[], todos:[], todosSeeded:false, camera:{name:'',url:''}, settings:{remindDays:3} };
 let db = load();
 
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
@@ -254,16 +274,17 @@ function taskStatus(t){
 
 /* ===================== 渲染：档案 ===================== */
 function switchTab(name){
-  ['cats','tasks','wiki','gear'].forEach(k=>{
+  ['cats','tasks','wiki','gear','todos'].forEach(k=>{
     document.getElementById('view-'+k).classList.toggle('hidden', k!==name);
     document.getElementById('tab-'+k).classList.toggle('on', k===name);
   });
-  const titles = { cats:['猫手册','PawBook'], tasks:['日程','周期任务与提醒'], wiki:['忌讳','这些别让它碰到'], gear:['装备','买什么 / 不用买'] };
+  const titles = { cats:['猫手册','PawBook'], tasks:['日程','周期任务与提醒'], wiki:['忌讳','这些别让它碰到'], gear:['装备','买什么 / 不用买'], todos:['待办','猫瘟后的收尾清单'] };
   document.getElementById('pageTitle').textContent = titles[name][0];
   document.getElementById('pageSub').textContent = titles[name][1];
   if(name==='tasks') renderTasks();
   if(name==='wiki') renderWiki();
   if(name==='gear') renderGear();
+  if(name==='todos') renderTodos();
 }
 
 function catCard(cat){
@@ -1186,6 +1207,88 @@ function openCamera(){
   window.open(db.camera.url,'_blank');
 }
 
+/* ===================== 待办清单 ===================== */
+let todoFilter = 'open';
+const TODO_GROUPS = ['今天','本周','两周后','一个月后','以后'];
+
+function seedTodos(){
+  if(db.todosSeeded) return;
+  const d = today();
+  const items = [
+    ['空调拆洗（师傅上门中）：表面洗 + 滤网，问清拆不拆风轮/蒸发器', d, '今天', ''],
+    ['全屋吸尘 + 含氯拖地（1:32，湿 10 分钟，清水二次）', d, '今天', '先吸后拖，织物先收'],
+    ['多孔物装袋丢弃：猫砂盆、砂垫、旧猫窝、抓板、旧椅子', d, '今天', '整袋搬出，不抖不拆'],
+    ['换新猫砂盆 + 整袋新砂', addDays(d,2), '本周', '旧的别留着'],
+    ['织物 60℃ 洗：床品、毛巾、猫窝、衣服', addDays(d,2), '本周', '洗+烘干才算数'],
+    ['台面 / 门把手 / 开关 / 柜面 擦拭消毒', addDays(d,3), '本周', ''],
+    ['宠物医保：查等待期与既往症条款', addDays(d,5), '本周', '本次猫瘟不赔，为以后'],
+    ['第二轮补漏消毒：床底、柜内、空调出风口', addDays(d,14), '两周后', ''],
+    ['清掉开封太久/受潮的猫粮与零食', addDays(d,14), '两周后', ''],
+    ['接新猫前：确认三轮消毒完成', addDays(d,30), '一个月后', ''],
+    ['若接新猫：2–3 针疫苗本、同城可先看、7 天可退', addDays(d,30), '一个月后', ''],
+    ['加班单 JB2026110425 补一句处置动作', '', '以后', ''],
+  ];
+  db.todos = items.map(([text, due, group, note]) => ({ id:uid(), text, due, group, note, done:false }));
+  db.todosSeeded = true;
+  save();
+}
+
+function setTodoFilter(f){
+  todoFilter = f;
+  document.querySelectorAll('#todoFilters .chip').forEach(c=>c.classList.toggle('on', c.dataset.f===f));
+  renderTodos();
+}
+function todoGroupWeight(g){ const i = TODO_GROUPS.indexOf(g); return i < 0 ? 9 : i; }
+
+function renderTodos(){
+  const el = document.getElementById('todosList');
+  if(!el) return;
+  let rows = db.todos.slice();
+  if(todoFilter==='open') rows = rows.filter(t=>!t.done);
+  if(todoFilter==='done') rows = rows.filter(t=>t.done);
+  rows.sort((a,b)=>{
+    if(a.done !== b.done) return a.done ? 1 : -1;
+    const wa = todoGroupWeight(a.group), wb = todoGroupWeight(b.group);
+    if(wa !== wb) return wa - wb;
+    const da = a.due || '9999', db_ = b.due || '9999';
+    return da < db_ ? -1 : da > db_ ? 1 : 0;
+  });
+  const left = db.todos.filter(t=>!t.done).length;
+  el.innerHTML = (rows.length ? rows.map(t=>`
+    <div class="card">
+      <div class="row" style="align-items:flex-start">
+        <button class="btn small ghost" style="flex:0 0 auto;padding:6px 10px" onclick="toggleTodo('${t.id}')">${t.done?'↩':'✓'}</button>
+        <div style="flex:1;min-width:0">
+          <div class="name" style="font-size:15px;${t.done?'text-decoration:line-through;opacity:.55':''}">${esc(t.text)}</div>
+          <div class="meta">${esc(t.group||'以后')}${t.due?` · ${fmt(t.due)}`:''}${t.note?` · ${esc(t.note)}`:''}</div>
+        </div>
+        <button class="btn small ghost" style="flex:0 0 auto;padding:6px 10px" onclick="delTodo('${t.id}')">删</button>
+      </div>
+    </div>`).join('') : `<div class="card empty-state">${todoFilter==='done'?'还没有完成的':'没有待办了 🎉'}</div>`)
+    + `<div class="meta" style="padding:0 4px 6px">未完成 ${left} 条</div>`;
+}
+
+function toggleTodo(id){
+  const t = db.todos.find(x=>x.id===id); if(!t) return;
+  t.done = !t.done;
+  save(); renderTodos();
+}
+function delTodo(id){
+  db.todos = db.todos.filter(x=>x.id!==id);
+  save(); renderTodos();
+}
+function addTodo(){
+  const text = (document.getElementById('todoText').value || '').trim();
+  if(!text){ toast('写点什么'); return; }
+  const due = document.getElementById('todoDue').value || '';
+  const group = document.getElementById('todoGroup').value || '以后';
+  db.todos.push({ id:uid(), text, due, group, note:'', done:false });
+  save();
+  document.getElementById('todoText').value = '';
+  renderTodos();
+  toast('已加入待办');
+}
+
 /* ===================== 备份 / 日历 ===================== */
 function exportData(){
   const blob = new Blob([JSON.stringify(db,null,2)],{type:'application/json'});
@@ -1201,7 +1304,7 @@ function importData(input){
       const d=JSON.parse(e.target.result);
       if(!Array.isArray(d.cats)) throw 0;
       db=Object.assign(structuredClone(DEFAULT), d); save();
-      renderCats(); renderTasks(); renderWiki(); toast('导入成功');
+      renderCats(); renderTasks(); renderWiki(); renderTodos(); toast('导入成功');
     }catch(err){ toast('导入失败：文件格式不对'); }
   };
   r.readAsText(f); input.value='';
@@ -1250,7 +1353,8 @@ function toast(msg){
   clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),1600);
 }
 
-renderCats(); renderTasks(); renderWiki();
+seedTodos();
+renderCats(); renderTasks(); renderWiki(); renderTodos();
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
   navigator.serviceWorker.register('./sw.js').catch(()=>{});
 }
